@@ -116,6 +116,9 @@ select option{background:#161010;color:var(--creme)}
 .check-sabor .caixa{flex:none;width:23px;height:23px;border-radius:7px;border:2px solid rgba(254,247,226,.3);background:transparent;display:grid;place-items:center;color:#fff;font-size:14px;font-weight:900;line-height:1;transition:all .22s}
 .check-sabor.sel{border-color:rgba(254,247,226,.4);background:linear-gradient(160deg,#ff3b34,var(--vermelho) 55%,var(--vermelho-escuro));box-shadow:0 16px 32px -12px rgba(228,29,25,.85)}
 .check-sabor.sel .caixa{background:#fff;border-color:#fff;color:var(--vermelho)}
+.check-sabor:disabled{opacity:.32;cursor:not-allowed;filter:grayscale(.6)}
+.contador-sabores{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 14px;padding:12px 15px;border-radius:14px;border:1px solid rgba(228,29,25,.45);background:rgba(228,29,25,.1);font-size:13.5px;font-weight:800;color:var(--creme)}
+.contador-sabores .num{font-size:17px;font-weight:900;color:#ff8a83;white-space:nowrap}
 .dica-limite{font-size:13px;color:var(--suave);line-height:1.6;margin-top:12px}
 .dica-limite.alerta{color:#ff8a83;font-weight:700}
 .btn{flex:1;background:linear-gradient(160deg,#ff3b34,var(--vermelho) 52%,var(--vermelho-escuro));color:#fff;border:none;border-radius:17px;padding:18px;font-size:15.5px;font-weight:900;letter-spacing:.3px;font-family:inherit;cursor:pointer;box-shadow:0 20px 40px -12px rgba(228,29,25,.85),inset 0 1px 0 rgba(255,255,255,.4);transition:transform .15s,box-shadow .25s}
@@ -295,7 +298,8 @@ footer .script{font-family:'Nothing You Could Do',cursive;font-size:22px;color:v
     </div>
     <div id="bloco-aovivo" class="oculto">
       <label>Sabores do rodízio</label>
-      <p class="ajuda" style="margin:0 0 10px">Toque nos sabores que você quer no rodízio — a quantidade é ilimitada, a gente produz para os seus convidados durante todo o evento.</p>
+      <p class="ajuda" style="margin:0 0 10px">Toque nos sabores que você quer no rodízio — a quantidade de pizzas é ilimitada durante o evento; o número de sabores segue o tamanho da festa.</p>
+      <p id="contador-sabores" class="contador-sabores" aria-live="polite"></p>
       <div id="sabores-vivo"></div>
       <p id="dica-limite" class="dica-limite" aria-live="polite"></p>
     </div>
@@ -402,28 +406,55 @@ function atualizarEstimativa() {
 }
 $('convidados').addEventListener('input', atualizarEstimativa);
 
+// Regra do rodízio: 15 a 24 pessoas = até 6 sabores; 25 ou mais = até 8.
+// Sem número de convidados informado, vale o limite menor (6).
 function limiteSaboresVivo(convidados) { return convidados >= 25 ? 8 : 6; }
+let avisoSabores = '';
 function atualizarDicaLimite() {
   const convidados = parseInt($('convidados').value,10)||0;
   const lim = limiteSaboresVivo(convidados);
+  const cont = $('contador-sabores');
+  if (cont) cont.innerHTML = '<span>' + saboresVivo.size + ' de ' + lim + ' sabores escolhidos</span><span class="num">' + saboresVivo.size + '/' + lim + '</span>';
   const el = $('dica-limite'); if (!el) return;
-  const faixa = convidados >= 25 ? 'a partir de 25 pessoas' : 'de 15 a 24 pessoas';
-  el.textContent = 'Para ' + faixa + ', são até ' + lim + ' sabores no rodízio. Você escolheu ' + saboresVivo.size + '.' +
-    (saboresVivo.size > lim ? ' Passou um pouquinho do limite — pode enviar assim mesmo que a Samantha confirma com você.' : '');
-  el.classList.toggle('alerta', saboresVivo.size > lim);
+  let texto;
+  if (!convidados) texto = 'Informe o número de convidados acima: de 15 a 24 pessoas são até 6 sabores; a partir de 25, até 8. Por enquanto, o limite é de 6.';
+  else if (saboresVivo.size >= lim) texto = 'Limite atingido para ' + convidados + ' pessoas. Para trocar um sabor, desmarque um dos escolhidos.';
+  else texto = 'Para ' + convidados + ' pessoas, você pode escolher até ' + lim + ' sabores no rodízio.';
+  el.textContent = avisoSabores ? avisoSabores + ' ' + texto : texto;
+  el.classList.toggle('alerta', !!avisoSabores);
+}
+// Se o número de pessoas cair e o limite ficar abaixo do já escolhido,
+// mantém os primeiros sabores marcados e desmarca os excedentes (os últimos).
+function aplicarLimiteSabores() {
+  const convidados = parseInt($('convidados').value,10)||0;
+  const lim = limiteSaboresVivo(convidados);
+  if (saboresVivo.size > lim) {
+    const removidos = Array.from(saboresVivo).slice(lim);
+    removidos.forEach(n => saboresVivo.delete(n));
+    avisoSabores = 'Com ' + convidados + ' pessoas o limite é de ' + lim + ' sabores, então desmarcamos: ' + removidos.join(', ') + '.';
+  } else {
+    avisoSabores = '';
+  }
+  renderSaboresVivo(); atualizarDicaLimite();
 }
 function renderSaboresVivo() {
+  const convidados = parseInt($('convidados').value,10)||0;
+  const lim = limiteSaboresVivo(convidados);
+  const cheio = saboresVivo.size >= lim;
   const grupo = (titulo, lista, classe) =>
     '<div class="grupo-sabores ' + classe + '"><h4>' + titulo + '</h4><div class="grade-sabores">' +
     lista.map(n => {
       const sel = saboresVivo.has(n);
-      return '<button type="button" data-sabor="' + n + '" aria-pressed="' + sel + '" class="check-sabor' + (sel ? ' sel' : '') + '">' +
+      const inativo = !sel && cheio;
+      return '<button type="button" data-sabor="' + n + '" aria-pressed="' + sel + '"' + (inativo ? ' disabled aria-disabled="true" title="Limite de sabores atingido"' : '') + ' class="check-sabor' + (sel ? ' sel' : '') + '">' +
         '<span class="caixa" aria-hidden="true">' + (sel ? '✓' : '') + '</span><span>' + n + '</span></button>';
     }).join('') + '</div></div>';
   $('sabores-vivo').innerHTML = grupo('Salgadas', SABORES_SALGADAS, 'salgadas') + grupo('Doces', SABORES_DOCES, 'doces');
   $('sabores-vivo').querySelectorAll('button').forEach(b => b.onclick = () => {
     const n = b.dataset.sabor;
-    saboresVivo.has(n) ? saboresVivo.delete(n) : saboresVivo.add(n);
+    avisoSabores = '';
+    if (saboresVivo.has(n)) saboresVivo.delete(n);
+    else if (saboresVivo.size < limiteSaboresVivo(parseInt($('convidados').value,10)||0)) saboresVivo.add(n);
     renderSaboresVivo(); atualizarDicaLimite();
   });
 }
@@ -438,7 +469,7 @@ function ligarSimNao(idOpcoes, idBloco, aoMudar) {
 ligarSimNao('opcoes-papeletas','bloco-papeletas', sim => { querPapeletas = sim; atualizarEstimativa(); });
 ligarSimNao('opcoes-garcom','bloco-garcom', sim => { querGarcom = sim; });
 $('papeletas').addEventListener('input', atualizarEstimativa);
-$('convidados').addEventListener('input', atualizarDicaLimite);
+$('convidados').addEventListener('input', aplicarLimiteSabores);
 $('tipo-evento').addEventListener('change', e => $('bloco-outro-evento').classList.toggle('oculto', e.target.value !== 'Outro'));
 renderSaboresVivo(); atualizarDicaLimite();
 
